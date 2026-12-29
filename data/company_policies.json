@@ -1,0 +1,40 @@
+{
+  "policy_version": "1.0",
+  "currency_storage": "integer_cents",
+  "refund_eligibility": {
+    "window_days_from_delivery": 30,
+    "requires_delivered_or_returned_order": true,
+    "execution_requires_human_approval": true,
+    "missing_or_unverifiable_information_action": "request_information"
+  },
+  "product_replacement": {
+    "damaged_reporting_window_days_from_delivery": 14,
+    "requires_order_and_issue_verification": true,
+    "approval_required": true
+  },
+  "order_cancellation": {
+    "allowed_statuses": ["processing"],
+    "shipped_or_later_action": "explain_cancellation_unavailable_and_offer_return_guidance"
+  },
+  "late_delivery": {
+    "verify_estimated_delivery_and_latest_shipment_status": true,
+    "compensation_requires_human_approval": true
+  },
+  "lost_shipment": {
+    "verify_carrier_status": true,
+    "compensation_requires_human_approval": true,
+    "unverified_loss_action": "request_information_or_escalate"
+  },
+  "compensation": {
+    "always_requires_human_approval": true,
+    "automatic_execution_allowed": false
+  },
+  "fraud_and_sensitive_complaints": {
+    "must_escalate": true,
+    "automatic_refund_or_compensation_allowed": false
+  },
+  "human_escalation": {
+    "required_for": ["fraud_concern", "unverifiable_information", "policy_exception", "customer_safety_concern"],
+    "record_approval_in_audit_log": true
+  }
+}

@@ -1,0 +1,25 @@
+# Environment and secrets
+.env
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# # Databases
+# *.db
+# *.db-shm
+# *.db-wal
+# # LangGraph checkpoint and session ownership database (covered by *.db; explicit for clarity)
+# memory/checkpoints.db*
+
+# Logs
+*.log
+logs/
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Local conversation locks
+*.locks/

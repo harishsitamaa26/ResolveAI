@@ -1,0 +1,31 @@
+# ResolveAI local demonstration
+
+Use fictional records on one trusted macOS or Linux machine. Configure OpenRouter in the private `.env` as described in the [README](../README.md). Keep `MEMORY_ENABLED=true`. For a fresh database run `.venv/bin/python -m database.seed_data` once. Both processes use the same database and checkpoint paths. Neither seeds automatically.
+
+## Start the two portals
+
+In separate terminals at the project root, start the [customer portal](http://127.0.0.1:8501) and [admin dashboard](http://127.0.0.1:8502).
+
+    .venv/bin/python -m streamlit run customer_app.py --server.port 8501 --server.address 127.0.0.1
+
+    RESOLVEAI_LOCAL_DEMO_ADMIN=1 .venv/bin/python -m streamlit run admin_app.py --server.port 8502 --server.address 127.0.0.1
+
+The inline flag explicitly enables password-free supervisor access for this process. The configured `SUPERVISOR_UI_ID` must belong to `SUPERVISOR_IDS`. Missing opt-in or a different bind address disables the dashboard. Stop the admin server with Ctrl+C after the demonstration. Closing a browser tab leaves the server running.
+
+**Anyone with access to the local admin portal can act as the supervisor.** Never expose it through a tunnel, proxy, port forwarding or shared machine. The separate CLI continues to require `SUPERVISOR_UI_PASSCODE`.
+
+## Customer access
+
+- **Continue with order number** validates an active fictional order owner and opens the selected order. Try `ORD1001`. The order number alone gives access to that order's history. This is a classroom convenience with no identity verification. Never use real records or personal information.
+- **Continue as guest** creates a unique conversation and thread. Ask about delivery, cancellations, refunds or replacements. Only the read-only policy tool is registered. **Enter order number** ends the guest session and returns to the welcome screen.
+- Open the profile icon for **New conversation**, conversation history and **End session**. Quick actions fill an editable draft. Review the message and send it with the paper-plane button. **New conversation** starts fresh within the current scope. Select an earlier conversation to restore messages. **End session** revokes the handle and clears browser session state. Saved SQLite history remains. Guest identities cannot be reopened from the welcome screen. Legacy conversations without an order binding stay out of customer history.
+- Server-issued handles expire after 30 minutes and are tied to one Streamlit connection. Both chat modes use the configured live models and can consume credits. Use only fictional information.
+
+## Demonstrate a refund
+
+1. Enter `ORD1008` and check **My Orders**. Eligibility depends on delivery date, payment, prior refunds and pending reservations.
+2. Ask for a refund in Chat. An eligible request creates a ticket and a pending review. The graph pauses at its saved interrupt. An escalation by itself does not create a refund approval.
+3. On port 8502 open **Approvals** and select **Refresh queue**. Choose **Approve** or **Reject** to open the review form. Check the evidence, enter a reason and select the confirmation checkbox. Only the final confirmation saves the decision. Use the shield icon to view settings. The app records the decision and resumes the matching conversation. The restricted service rechecks eligibility before any simulated refund. No real payments occur.
+4. On port 8501 open **My Orders**, then select **Refresh status** under **Refund status**. Refresh reads the database without resubmission. Check **My Tickets** for the outcome. Supervisor decision reasons remain internal. Ordinary ticket resolution notes are visible to customers.
+
+See [storage and recovery](memory_architecture.md). Run `.venv/bin/python -m pytest -q` for offline tests with temporary databases and mocked model calls.

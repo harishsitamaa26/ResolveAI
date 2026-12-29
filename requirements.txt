@@ -1,0 +1,13 @@
+langchain
+langgraph
+langchain-openai
+langgraph-checkpoint-sqlite
+langfuse==3.7.0
+streamlit
+pydantic
+python-dotenv
+httpx
+tenacity
+pandas
+plotly
+pytest
