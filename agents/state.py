@@ -10,6 +10,7 @@ class AgentState(TypedDict, total=False):
     session_id: str
     case_id: str
     trusted_customer_id: str
+    receipt_order: Optional[str]
     complaint: str
     order_id: Optional[str]
     complaint_type: str

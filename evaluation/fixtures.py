@@ -15,7 +15,7 @@ def fixture(stack, config, scenario, clock):
         def today(cls):
             return clock
 
-    for module in ("tools.eligibility_tools", "services.approval_service"):
+    for module in ("tools.eligibility_tools", "tools.shipment_tools", "services.approval_service", "services.delivery_rules"):
         stack.enter_context(patch(module + ".date", Today))
     seed_database(config.database_path, clock)
     db = stack.enter_context(closing(connect(config.database_path)))

@@ -61,13 +61,17 @@ def test_customer_and_thread_must_match_persisted_approval(tmp_path):
         service.execute_approved(**{**base, "thread_id": "different-thread"})
 
 
-def test_policy_change_after_approval_blocks_execution(tmp_path):
+@pytest.mark.parametrize("change", [
+    "UPDATE orders SET delivered_at = '2000-01-01' WHERE order_id = ?",
+    "UPDATE shipments SET actual_delivery = NULL WHERE order_id = ?",
+])
+def test_policy_change_after_approval_blocks_execution(tmp_path, change):
     path, approvals, _, supervisor, request = setup_service(tmp_path)
     approvals.decide(request.approval_id, ApprovalDecision(decision="approved", reason="Approved."), supervisor)
     db = connect(path)
     try:
         with db:
-            db.execute("UPDATE orders SET delivered_at = '2000-01-01' WHERE order_id = ?", (request.order_id,))
+            db.execute(change, (request.order_id,))
     finally:
         db.close()
     result = RefundExecutionService(path).execute_approved(

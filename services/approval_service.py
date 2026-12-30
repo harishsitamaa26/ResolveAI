@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config.settings import PROJECT_ROOT
 from database.init_db import initialize_database
+from services.delivery_rules import delivery_age, shipment_in_transaction
 from database.connection import connect
 from services.observability import record_decision
 from services.authorization_service import AuthorizationService, SupervisorContext
@@ -76,18 +77,15 @@ class ApprovalService:
         return dict(row)
 
     @staticmethod
-    def _eligible(order):
+    def _eligible(order, shipment=None):
         policy_path = PROJECT_ROOT / "data" / "company_policies.json"
         policy_data = json.loads(policy_path.read_text(encoding="utf-8"))
         policy = policy_data["refund_eligibility"]
         if order["payment_status"] not in {"paid", "partially_refunded"}:
             return False, 0, "Order payment is not refundable.", policy_data["policy_version"]
-        if order["order_status"] not in {"delivered", "returned"} or not order["delivered_at"]:
+        age = delivery_age(order, shipment, date.today())
+        if age is None:
             return False, 0, "Verified delivery is required by current policy.", policy_data["policy_version"]
-        try:
-            age = (date.today() - date.fromisoformat(order["delivered_at"][:10])).days
-        except (ValueError, TypeError):
-            return False, 0, "Delivery date could not be verified.", policy_data["policy_version"]
         eligible = 0 <= age <= int(policy["window_days_from_delivery"])
         return eligible, int(order["amount_cents"]) if eligible else 0, (
             "Within configured delivery window." if eligible else "Outside configured refund window."), policy_data["policy_version"]
@@ -124,7 +122,7 @@ class ApprovalService:
                 db.commit()
                 return existing
             order = self._verified_order(db, customer_id, order_id)
-            eligible, max_amount, eligibility_reason, policy_version = self._eligible(order)
+            eligible, max_amount, eligibility_reason, policy_version = self._eligible(order, shipment_in_transaction(db, order_id))
             if not eligible:
                 raise ValueError(eligibility_reason)
             remaining = min(max_amount, self._remaining_balance(db, order_id))

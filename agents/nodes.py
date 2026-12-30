@@ -5,6 +5,7 @@ import inspect
 import time
 import uuid
 from datetime import datetime, timezone
+from services.delivery_rules import damage_report, receipt_check, receipt_reply, tracking_request
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from tools._common import failure
 from tools.schemas import ToolContext
@@ -198,6 +199,10 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
 
     def triage(state):
         complaint = state["complaint"]
+        if context.guest and (damage_report(complaint) or tracking_request(complaint)) and not _ticket_refs(complaint):
+            return {"complaint_type": "damaged_product" if damage_report(complaint) else "order_status",
+                    "case_status": "awaiting_customer", "missing_information": ["order_id"],
+                    "final_response": "Please send your order number by itself so I can check the delivery records."}
         if context.guest and _explicit_refund_request(complaint):
             return {"complaint_type": "refund_request", "case_status": "awaiting_customer",
                     "missing_information": ["order_id"],
@@ -209,10 +214,17 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
         if (context.order_id and not context.guest and "get_support_ticket" in tool_map
                 and re.fullmatch(r"what\s+is\s+the\s+status\s+of\s+ticket\s+"
                                  + TICKET_PATTERN.pattern + r"\s*[?.]?", complaint, re.I)):
-            return {"complaint_type": "ticket_status", "order_id": context.order_id,
+            return {"complaint_type": "ticket_status", "order_id": context.order_id, "receipt_order": None,
                     "missing_information": [],
                     "events": [_event("triage", complaint_type="ticket_status",
                                       source="explicit_ticket_query", missing_information=[])]}
+        pending = state.get("receipt_order")
+        if (pending and not context.guest and not _mandatory_escalation(complaint)
+                and not _ticket_refs(complaint) and receipt_reply(complaint)
+                and all(x.upper() == pending for x in re.findall(r"\bORD\d+\b", complaint, re.I))):
+            decision = receipt_check(context, pending, complaint, pending)
+            if decision:
+                return {**decision, "events": [_event("triage", outcome="receipt_reply")]}
         model_state = {}
         correction_count = state.get("output_correction_count", 0)
         try:
@@ -310,13 +322,23 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
         if complaint_type == "fraud_sensitive" and not evidence:
             # Prevent a sentiment-only or unsupported model label from being treated as fraud.
             complaint_type = "unknown"
+        if (not evidence and complaint_type != "ticket_status" and not context.guest and order_id
+                and (damage_report(complaint) or complaint_type in {"damaged_product", "replacement_request"})):
+            decision = receipt_check(context, order_id, complaint, None)
+            if decision:
+                return {**model_state, **decision, "events": [_event("triage", outcome="verify_receipt")]}
+        if (context.order_id and not evidence and not tickets and tracking_request(complaint)
+                and not damage_report(complaint) and not _explicit_refund_request(complaint)
+                and complaint_type in {"order_status", "delivery_delay", "general_inquiry", "unknown"}):
+            complaint_type = "order_status"
+            missing = []
         must_escalate = evidence
         if (context.order_id and not must_escalate and not tickets
                 and "check_refund_eligibility" in tool_map and _explicit_refund_request(complaint)):
             complaint_type = "refund_request"
             missing = []
         reason = "Sensitive or fraud-related complaint requires human review." if must_escalate else None
-        return {**model_state, "complaint_type": complaint_type, "sentiment": classification.sentiment,
+        return {**model_state, "receipt_order": None, "complaint_type": complaint_type, "sentiment": classification.sentiment,
                 "urgency": classification.urgency, "order_id": order_id,
                 "missing_information": missing, "requires_human_review": must_escalate,
                 "approval_required": must_escalate, "approval_status": "pending" if must_escalate else "not_required",
@@ -360,6 +382,22 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
                 response, model_state = call_model("invoke_agent", (messages, tools), state, "llm.assistant")
             if not isinstance(response, AIMessage):
                 response = AIMessage(content=str(getattr(response, "content", response)))
+            # A model-suggested damage write must pass the same check even after ambiguous triage.
+            if context.order_id and any(
+                call["name"] in {"create_support_ticket", "escalate_to_human", "check_replacement_eligibility"}
+                and damage_report(" ".join(str(value).replace("_", " ") for value in call["args"].values()))
+                for call in response.tool_calls
+            ):
+                decision = receipt_check(context, context.order_id, state["complaint"], None)
+                if decision:
+                    return {**model_state, **decision, "events": [_event("assistant", outcome="verify_receipt")]}
+            if (context.order_id and state.get("complaint_type") in {"order_status", "delivery_delay"}
+                    and tracking_request(state["complaint"]) and not response.tool_calls
+                    and "track_shipment" in tool_map and not any(
+                        r["tool_name"] == "track_shipment" for r in state.get("tool_results", [])[state["tool_result_start"]:])):
+                response = AIMessage(content="", tool_calls=[{
+                    "name": "track_shipment", "args": {"order_id": context.order_id}, "id": uuid.uuid4().hex,
+                }])
             names = [call.get("name", "") for call in response.tool_calls]
             next_step = state.get("agent_step_count", 0) + 1
             if response.tool_calls and next_step >= config.max_agent_steps:
@@ -495,6 +533,13 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
                     and data.get("refund_state") in {"fully_refunded", "already_requested"}
                     and state.get("case_status") == "in_progress" and not state.get("requires_human_review")):
                 resolution = {"case_status": "resolved", "proposed_resolution": data["reason"]}
+        if (context.order_id and state.get("case_status") == "in_progress"
+                and not state.get("requires_human_review") and tracking_request(state["complaint"])
+                and state.get("complaint_type") in {"delivery_delay", "order_status"}):
+            for item in results:
+                if (item.get("success") and item["tool_name"] == "track_shipment"
+                        and item["data"]["shipment_status"] != "lost"):
+                    resolution = {"case_status": "resolved", "proposed_resolution": item["data"]["delivery_summary"]}
         return {**resolution, "ticket_id": ticket_id, "last_tool_results": results,
                 "observed_tool_result_count": len(all_results),
                 "events": [_event("observe_results", outcome="reviewed", result_count=len(results))]}

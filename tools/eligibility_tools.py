@@ -3,6 +3,7 @@ import json
 from datetime import date
 from pathlib import Path
 from database.repository import get_customer_order, get_refundable_balance, get_shipment
+from services.delivery_rules import delivery_age
 from tools._common import failure, guarded, result, safe_tool
 from tools.schemas import OrderArgs, ReplacementEligibilityArgs
 
@@ -39,9 +40,9 @@ def build_eligibility_tools(context):
             return result("check_refund_eligibility", {**common, "eligible": False, "reason": "Policy requires a delivered or returned order."}, requires_human_review=True)
         if not order["delivered_at"]:
             return result("check_refund_eligibility", {**common, "eligible": False, "reason": "Delivery date is unavailable; request information or human review."}, requires_human_review=True)
-        try:
-            age = (date.today() - date.fromisoformat(order["delivered_at"][:10])).days
-        except (ValueError, TypeError):
+        shipment = get_shipment(context.customer_id, order_id, context.database_path)
+        age = delivery_age(order, shipment, date.today())
+        if age is None:
             return result("check_refund_eligibility", {**common, "eligible": False, "reason": "Delivery date cannot be verified."}, requires_human_review=True)
         eligible = 0 <= age <= int(policy["window_days_from_delivery"])
         balance = get_refundable_balance(context.customer_id, order_id, context.database_path)
@@ -60,12 +61,9 @@ def build_eligibility_tools(context):
             return failure("check_replacement_eligibility", "NOT_FOUND_OR_ACCESS_DENIED", "Order was not found for the current customer.")
         shipment = get_shipment(context.customer_id, order_id, context.database_path)
         policy = _policy()["product_replacement"]
-        if not shipment or not shipment["actual_delivery"]:
-            return result("check_replacement_eligibility", {"eligible": False, "reason": "Verified delivery information is unavailable.", "approval_required": True}, requires_human_review=True)
-        try:
-            age = (date.today() - date.fromisoformat(shipment["actual_delivery"][:10])).days
-        except (ValueError, TypeError):
-            age = -1
+        age = delivery_age(order, shipment, date.today()) if shipment else None
+        if age is None:
+            return result("check_replacement_eligibility", {"eligible": False, "reason": "Verified delivery information is unavailable.", "approval_required": True, "delivery_unverified": True})
         eligible_category = complaint_category.strip().lower() in {"damaged_product", "missing_item", "defective_product"}
         eligible = eligible_category and 0 <= age <= int(policy["damaged_reporting_window_days_from_delivery"])
         reason = "Issue and delivery are within the configured replacement window." if eligible else "Issue does not meet the configured replacement criteria or window."

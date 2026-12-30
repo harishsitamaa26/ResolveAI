@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 
 from database.connection import connect
+from services.delivery_rules import shipment_in_transaction
 from services.approval_service import ApprovalService, _now
 
 
@@ -54,7 +55,7 @@ class RefundExecutionService:
             order = db.execute("SELECT * FROM orders WHERE order_id = ? AND customer_id = ?", (order_id, customer_id)).fetchone()
             if order is None:
                 raise PermissionError("Order could not be verified for this customer")
-            eligible, maximum, policy_reason, policy_version = self.approvals._eligible(dict(order))
+            eligible, maximum, policy_reason, policy_version = self.approvals._eligible(dict(order), shipment_in_transaction(db, order_id))
             evidence = json.loads(approval["evidence_json"])
             request_still_matches = (
                 int(order["amount_cents"]) == evidence.get("order_amount_cents")

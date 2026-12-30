@@ -94,6 +94,7 @@ class SupportAgent:
         result_start = len(old.get("tool_results", []))
         event_start = len(old.get("events", []))
         initial = {
+            "receipt_order": old.get("receipt_order") if old.get("case_id") == self.context.case_id else None,
             "complaint": complaint,
             "messages": [HumanMessage(content=complaint, id=turn_id)] if complaint else [],
             "tool_results": [], "tool_result_start": result_start, "event_start": event_start,

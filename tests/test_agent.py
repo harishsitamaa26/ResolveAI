@@ -268,3 +268,16 @@ def test_explicit_ticket_status_overrides_missing_id_and_checks_scope(tmp_path):
     for text in ("What is my ticket status?", query + " And TICK0001?"):
         assert not check("CUST0011", "ORD1011", text).tool_execution_summary
     assert not check("guest_demo", None, query).tool_execution_summary
+
+
+def test_model_cannot_create_damage_ticket_before_delivery(tmp_path):
+    path = tmp_path / "damage.db"
+    seed_database(path)
+    context = ToolContext(customer_id="CUST0011", order_id="ORD1011", session_id="s", case_id="c", database_path=str(path))
+    triage = ComplaintTriage(complaint_type="general_inquiry", sentiment="neutral", urgency="normal")
+    response = AIMessage(content="", tool_calls=[{"name": "create_support_ticket", "id": "write",
+        "args": {"order_id": "ORD1011", "complaint_category": "damaged_product", "description": "Damage"}}])
+    agent = build_support_agent(context, llm_service=SimpleService(triage, [response]))
+    result = agent.invoke("Can you help with a product issue?")
+    assert result.case_status == "awaiting_customer"
+    assert not result.tool_execution_summary and not result.ticket_id

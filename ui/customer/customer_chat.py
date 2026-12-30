@@ -21,10 +21,10 @@ def _open_guest_order(portal, order, messages, summary):
     st.session_state.clear()
     st.session_state.portal_token = token
     if (summary and summary["case_status"] == "awaiting_customer"
-            and summary["complaint_type"] == "refund_request"):
+            and summary["complaint_type"] in {"refund_request", "damaged_product", "order_status"}):
         complaint = next((m["content"] for m in reversed(messages) if m["role"] == "customer"), None)
         if complaint:
-            st.session_state.refund_handoff = (order, complaint, uuid.uuid4().hex)
+            st.session_state.order_handoff = (order, complaint, uuid.uuid4().hex)
     st.rerun()
 
 
@@ -96,12 +96,12 @@ def render(portal):
     st.html(Path(__file__).with_name("chat.css"))
     identity = portal.identity()
     session = st.session_state.get("resolveai_conversation")
-    handoff = st.session_state.get("refund_handoff")
+    handoff = st.session_state.get("order_handoff")
     if handoff and identity.order_id == handoff[0] and not session:
         session = portal.new()
         st.session_state.resolveai_conversation = session
         st.session_state.focus_thread = True
-        _, complaint, turn_id = st.session_state.pop("refund_handoff")
+        _, complaint, turn_id = st.session_state.pop("order_handoff")
         _invoke(portal, session, complaint, turn_id)
         return
     summary = portal.status(session) if session else None

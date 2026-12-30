@@ -21,6 +21,14 @@ The inline flag explicitly enables password-free supervisor access for this proc
 - Open the profile icon for **New conversation**, conversation history and **End session**. Quick actions fill an editable draft. Review the message and send it with the paper-plane button. **New conversation** starts fresh within the current scope. Select an earlier conversation to restore messages. **End session** revokes the handle and clears browser session state. Saved SQLite history remains. Guest identities cannot be reopened from the welcome screen. Legacy conversations without an order binding stay out of customer history.
 - Server-issued handles expire after 30 minutes and are tied to one Streamlit connection. Both chat modes use the configured live models and can consume credits. Use only fictional information.
 
+## Verify delivery before a damage claim
+
+Start a new conversation with `ORD1011` and ask “Where is my order?” For guest access, send the order number separately when prompted. Tracking checks the saved carrier status and estimate against the current date. An overdue estimate is shown as historical, with an existing active delivery ticket when available. The demo uses SQLite carrier data and does not contact an external carrier.
+
+Try “My order arrived damaged. What are my options?” If delivery is unverified, the agent asks about physical receipt. A negative answer leaves the damage claim unopened. Confirmation routes the discrepancy for human verification without changing the delivery record or approving a refund. Sensitive complaints still go directly to review.
+
+Seeded dates are relative to the seed date. In a fresh database, `ORD1011` is overdue, `ORD1016` is due on the seed date and `ORD1003` has a future estimate. The calendar advances naturally. Seeding again preserves existing rows.
+
 ## Demonstrate a refund
 
 If a simulated refund already covers the order, chat confirms it without creating another ticket or approval. If a request already covers the remaining balance, chat reports that request instead. After a partial refund, start a new conversation to request the remaining balance. It requires a new eligibility check and supervisor decision.

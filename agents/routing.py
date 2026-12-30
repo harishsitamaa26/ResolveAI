@@ -16,6 +16,8 @@ def after_triage(state):
 
 
 def after_assistant(state):
+    if state.get("case_status") == "awaiting_customer":
+        return "finalize_response"
     if state.get("requires_human_review"):
         return "finalize_response"
     if state.get("case_status") == "failed":

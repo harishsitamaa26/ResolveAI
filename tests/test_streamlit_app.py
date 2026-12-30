@@ -1,7 +1,6 @@
 """Two independent portal sessions using temporary stores and a local model."""
 import secrets
 import sqlite3
-from datetime import date, timedelta
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -298,10 +297,6 @@ def test_guest_policy_and_transition(demo):
 
 @pytest.mark.parametrize("guest", [True, False])
 def test_refund_submits_once_with_or_without_order_login(demo, guest):
-    # Match the demo's already delivered order even on a newly seeded database.
-    with sqlite3.connect(demo[1]) as db:
-        db.execute("UPDATE orders SET delivered_at=? WHERE order_id='ORD1017'",
-                   ((date.today() - timedelta(days=1)).isoformat(),))
     app = access(None if guest else "ORD1017")
     token = app.session_state["portal_token"]
     previous_session = app.session_state["resolveai_conversation"]
@@ -492,3 +487,38 @@ def test_exact_generated_ticket_question_uses_verified_read(demo, monkeypatch):
     other = access("ORD1031")
     other.chat_input[0].set_value(question).run()
     assert "couldn’t verify" in markup(other) and "escalated" not in markup(other)
+
+
+@pytest.mark.parametrize("guest,confirm", [(False, True), (True, False)])
+def test_overdue_and_damage_discrepancy(demo, guest, confirm):
+    with sqlite3.connect(demo[1]) as db:
+        before = db.execute("SELECT count(*) FROM support_tickets").fetchone()[0]
+    app = access(None if guest else "ORD1011")
+    if not guest:
+        app.chat_input[0].set_value("Where is my order ORD1011?").run()
+        assert "25 days overdue" in markup(app) and "TICK0011" in markup(app)
+    app.chat_input[0].set_value("My order ORD1011 arrived damaged. What are my options?").run()
+    if guest:
+        app.chat_input[0].set_value("ORD1011").run()
+    assert "physically receive" in markup(app) and not app.chat_input[0].disabled
+    with sqlite3.connect(demo[1]) as db:
+        assert db.execute("SELECT count(*) FROM support_tickets").fetchone()[0] == before
+    answer = "Yes, I received it yesterday" if confirm else "No, I haven't received it"
+    app.chat_input[0].set_value(answer).run()
+    assert not app.exception and not app.error
+    with sqlite3.connect(demo[1]) as db:
+        assert db.execute("SELECT count(*) FROM support_tickets").fetchone()[0] == before + int(confirm)
+        assert not db.execute("SELECT 1 FROM refund_approvals").fetchone()
+        if confirm:
+            assert db.execute("SELECT 1 FROM support_tickets WHERE order_id='ORD1011' AND escalation_reason LIKE '%unverified%'").fetchone()
+        else:
+            assert "missing delivery" in markup(app)
+
+
+def test_damage_with_sensitive_complaint_still_escalates(demo):
+    app = access("ORD1011")
+    app.chat_input[0].set_value("My item is damaged and unsafe. This is a safety concern.").run()
+    assert "human support team" in markup(app)
+    with sqlite3.connect(demo[1]) as db:
+        assert db.execute("SELECT count(*) FROM support_tickets WHERE order_id='ORD1011' AND ticket_status='escalated'").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM refund_approvals").fetchone()

@@ -26,11 +26,15 @@ def seed_database(database_path: Optional[Union[str, Path]] = None, reference_da
                 customer_id = f"CUST{((i-1) % 20)+1:04d}"
                 status = statuses[i-1] if i <= 8 else ["processing", "shipped", "delivered", "cancelled", "returned"][i % 5]
                 order_day = reference_date - timedelta(days=(i * 3) % 50)
-                delivered = (order_day + timedelta(days=4)).isoformat() if status in ("delivered", "returned") else None
+                if status == "processing":
+                    order_day = reference_date - timedelta(days=i % 3)
+                elif status == "shipped" and i % 4 == 0:
+                    order_day = reference_date - timedelta(days=5)
+                delivered = min(reference_date, order_day + timedelta(days=4)).isoformat() if status in ("delivered", "returned") else None
                 payment = "refunded" if status == "returned" else ("pending" if status == "processing" else ("failed" if status == "cancelled" else "paid"))
                 db.execute("INSERT OR IGNORE INTO orders VALUES (?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?, ?, ?)", (order_id, customer_id, PRODUCTS[(i-1) % len(PRODUCTS)], (i % 3)+1, 1299 + i * 375, status, order_day.isoformat(), delivered, payment, now, now))
                 if i <= 30:
-                    ship_status = {"delivered": "delivered", "returned": "returned", "cancelled": "label_created"}.get(status, ["in_transit", "delayed", "lost", "label_created"][i % 4])
+                    ship_status = {"delivered": "delivered", "returned": "returned", "cancelled": "label_created", "processing": "label_created"}.get(status, ["in_transit", "delayed", "lost", "label_created"][i % 4])
                     estimated = (order_day + timedelta(days=5 + (i % 4))).isoformat()
                     actual = delivered if ship_status in ("delivered", "returned") else None
                     db.execute("INSERT OR IGNORE INTO shipments VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (f"SHIP{i:04d}", order_id, ["Northstar Parcel", "Cedar Courier", "Maple Post"][i % 3], f"DEMO-TRACK-{i:05d}", ship_status, estimated, actual, now))
