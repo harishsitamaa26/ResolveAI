@@ -1,6 +1,7 @@
 """Two independent portal sessions using temporary stores and a local model."""
 import secrets
 import sqlite3
+from datetime import date, timedelta
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -129,7 +130,12 @@ def test_customer_and_supervisor_round_trip(demo, choice):
     page(customer, "Chat")
     assert not customer.chat_input[0].disabled
     assert "Reviewed eligibility" not in markup(customer)
+    if choice == "approve":
+        customer.chat_input[0].set_value("Please request a refund for order ORD1008.").run()
+        assert "already been fully refunded" in markup(customer)
+        assert not customer.chat_input[0].disabled
     with sqlite3.connect(demo[1]) as db:
+        assert db.execute("SELECT COUNT(*) FROM support_tickets").fetchone()[0] == 16
         assert db.execute("SELECT COUNT(*) FROM refund_approvals").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM refunds WHERE order_id='ORD1008'").fetchone()[0] == int(choice == "approve")
 
@@ -288,6 +294,74 @@ def test_guest_policy_and_transition(demo):
     assert app.chat_input[0].disabled
     page(app, "My Orders")
     assert app.dataframe[1].value.order_id.tolist() == ["ORD1008"]
+
+
+@pytest.mark.parametrize("guest", [True, False])
+def test_refund_submits_once_with_or_without_order_login(demo, guest):
+    # Match the demo's already delivered order even on a newly seeded database.
+    with sqlite3.connect(demo[1]) as db:
+        db.execute("UPDATE orders SET delivered_at=? WHERE order_id='ORD1017'",
+                   ((date.today() - timedelta(days=1)).isoformat(),))
+    app = access(None if guest else "ORD1017")
+    token = app.session_state["portal_token"]
+    previous_session = app.session_state["resolveai_conversation"]
+    complaint = ("My product arrived damaged. I would like to request a refund for this order. "
+                 "Can you check whether I am eligible and help me with the refund process?")
+    app.chat_input[0].set_value(complaint).run()
+    if guest:
+        assert "send your order number" in markup(app)
+        app.chat_input[0].set_value("ORD9999").run()
+        assert app.error and app.session_state["portal_token"] == token
+        with sqlite3.connect(demo[1]) as db:
+            assert db.execute("SELECT count(*) FROM refund_approvals").fetchone()[0] == 0
+        app.chat_input[0].set_value("ord1017").run()
+        assert app.session_state["portal_token"] != token
+    assert not app.error and not app.exception
+    assert app.session_state["resolveai_conversation"] != previous_session
+    assert "pending supervisor review" in markup(app)
+    assert app.chat_input[0].disabled
+    app.button(key="refresh_chat").click().run()
+    assert markup(app).count(complaint) == 1
+    repeat = access("ORD1017")
+    repeat.chat_input[0].set_value("Please request a refund for order ORD1017.").run()
+    assert "existing refund request" in markup(repeat)
+    assert not repeat.chat_input[0].disabled
+    with sqlite3.connect(demo[1]) as db:
+        rows = db.execute("""SELECT ticket_id, ticket_status FROM support_tickets
+                             WHERE order_id='ORD1017'""").fetchall()
+        assert len(rows) == 1 and rows[0][1] == "pending_approval"
+        assert rows[0][0] in markup(app)
+        assert db.execute("SELECT ticket_id, approval_status FROM refund_approvals").fetchall() == [
+            (rows[0][0], "pending")]
+        assert not db.execute("SELECT 1 FROM refunds WHERE order_id='ORD1017'").fetchone()
+    supervisor = access(entry="admin_app.py")
+    page(supervisor, "Approvals")
+    assert "Pending refund request" in markup(supervisor) and "ORD1017" in markup(supervisor)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+def test_fully_refunded_order_never_creates_another_ticket(demo, guest):
+    with sqlite3.connect(demo[1]) as db:
+        db.execute("UPDATE orders SET payment_status='refunded' WHERE order_id='ORD1017'")
+    app = access(None if guest else "ORD1017")
+    app.chat_input[0].set_value("Please request a refund for order ORD1017.").run()
+    if guest:
+        app.chat_input[0].set_value("ORD1017").run()
+    assert "already been fully refunded" in markup(app)
+    assert not app.chat_input[0].disabled
+    with sqlite3.connect(demo[1]) as db:
+        for table in ("support_tickets", "refund_approvals", "refunds"):
+            assert not db.execute(f"SELECT 1 FROM {table} WHERE order_id='ORD1017'").fetchone()
+
+
+def test_guest_policy_question_does_not_submit_refund_on_order_entry(demo):
+    app = access()
+    app.chat_input[0].set_value("What is the refund policy?").run()
+    app.chat_input[0].set_value("ORD1008").run()
+    assert not app.error and not app.exception and app.radio
+    assert not app.chat_input[0].disabled
+    with sqlite3.connect(demo[1]) as db:
+        assert not db.execute("SELECT 1 FROM refund_approvals").fetchone()
 
 
 def test_guest_service_and_registry(demo, monkeypatch):

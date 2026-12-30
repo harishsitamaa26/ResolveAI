@@ -117,6 +117,13 @@ class Portal:
     def identity(self):
         return self._auth.verify(self._token)
 
+    def switch_guest_to_order(self, value):
+        if not self._customer().guest:
+            raise PermissionError
+        token = self._auth.begin_order(value)
+        self._auth.logout(self._token)
+        return token
+
     def _customer(self, session=None):
         identity = self._auth.verify(self._token, "Customer")
         if session is not None:
@@ -160,6 +167,7 @@ class Portal:
         # still return the previous summary. Only the badge is optional.
         summary = {k: info[k] for k in ("case_status", "ticket_ids", "approval_status", "incomplete_workflow")}
         summary["ticket_status"] = info.get("ticket_status")
+        summary["complaint_type"] = info.get("complaint_type")
         return summary
 
     def send(self, session, complaint, turn_id):

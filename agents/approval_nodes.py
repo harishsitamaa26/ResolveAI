@@ -50,6 +50,15 @@ def make_approval_nodes(context, database_path):
         except (ValueError, PermissionError) as exc:
             return {"case_status": "failed", "error": {"code": "REFUND_APPROVAL_PREPARATION_FAILED", "message": str(exc)},
                     "events": [{"node": "prepare_refund_approval", "outcome": "blocked"}]}
+        # create_request returns the original approval when this case is replayed.
+        if request.execution_status == "simulated":
+            return {"case_status": "resolved", "ticket_id": request.ticket_id,
+                    "approval_id": request.approval_id, "approval_status": request.approval_status,
+                    "action_execution_status": request.execution_status, "refund_id": request.refund_id,
+                    "requires_human_review": False, "approval_required": False, "pending_action": None,
+                    "proposed_resolution": "A simulated refund was already recorded for this ticket. "
+                                           "Start a new conversation to request the remaining balance.",
+                    "events": [{"node": "prepare_refund_approval", "outcome": "already_simulated"}]}
         return {"approval_id": request.approval_id, "ticket_id": request.ticket_id,
                 "proposed_amount_cents": request.requested_amount_cents,
                 "approval_required": True, "approval_status": request.approval_status,

@@ -64,6 +64,26 @@ def test_graph_pauses_at_interrupt_with_minimal_payload(tmp_path):
         app.close()
 
 
+def test_partial_refund_keeps_remaining_balance_available(tmp_path):
+    app, _, _, supervisor = make_app(tmp_path)
+    with app:
+        session = app.create_conversation("CUST0008", order_id="ORD1008")
+        first = app.invoke(session.session_id, "CUST0008", "Please refund $5 for ORD1008")
+        app.approvals.decide(first.approval_id,
+                             ApprovalDecision(decision="approved", reason="Partial refund verified."), supervisor)
+        assert app.resume_approval(first.approval_id, supervisor).action_execution_status == "simulated"
+        repeat = app.invoke(session.session_id, "CUST0008", "Please refund $5 for ORD1008")
+        assert repeat.case_status == "resolved" and not repeat.requires_human_review
+        assert "new conversation" in repeat.final_response
+        assert not app.approvals.list_pending(supervisor)
+        app.start_new_case(session.session_id, "CUST0008")
+        second = app.invoke(session.session_id, "CUST0008", "Please refund the remaining balance for ORD1008")
+        assert second.case_status == "awaiting_approval"
+        assert second.approval_id != first.approval_id
+        request, = app.approvals.list_pending(supervisor)
+        assert request.requested_amount_cents == request.evidence["order_amount_cents"] - 500
+
+
 def test_rejection_resumes_and_never_executes_refund(tmp_path):
     app, _, _, supervisor = make_app(tmp_path)
     try:

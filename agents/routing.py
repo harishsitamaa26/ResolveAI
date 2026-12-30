@@ -25,7 +25,7 @@ def after_assistant(state):
 
 
 def after_tools(state):
-    if state.get("case_status") == "failed":
+    if state.get("case_status") in {"failed", "resolved"}:
         return "finalize_response"
     latest = state.get("last_tool_results", [])
     refund_check = next((item for item in reversed(latest) if item.get("tool_name") == "check_refund_eligibility"), None)

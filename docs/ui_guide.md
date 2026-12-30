@@ -17,11 +17,13 @@ The inline flag explicitly enables password-free supervisor access for this proc
 ## Customer access
 
 - **Continue with order number** validates an active fictional order owner and opens the selected order. Try `ORD1001`. The order number alone gives access to that order's history. This is a classroom convenience with no identity verification. Never use real records or personal information.
-- **Continue as guest** creates a unique conversation and thread. Ask about delivery, cancellations, refunds or replacements. Only the read-only policy tool is registered. **Enter order number** ends the guest session and returns to the welcome screen.
+- **Continue as guest** creates a unique conversation and thread with only the read-only policy tool. Send a fictional order number by itself in chat to open that order after validation. When the assistant asks for an order number for a refund request, entering it automatically continues that request. If you opened the order first, send your request once. Both paths check eligibility and create a ticket for supervisor review on eligible requests. The guest transcript stays separate. **Enter order number** instead returns to the welcome screen without transferring the request.
 - Open the profile icon for **New conversation**, conversation history and **End session**. Quick actions fill an editable draft. Review the message and send it with the paper-plane button. **New conversation** starts fresh within the current scope. Select an earlier conversation to restore messages. **End session** revokes the handle and clears browser session state. Saved SQLite history remains. Guest identities cannot be reopened from the welcome screen. Legacy conversations without an order binding stay out of customer history.
 - Server-issued handles expire after 30 minutes and are tied to one Streamlit connection. Both chat modes use the configured live models and can consume credits. Use only fictional information.
 
 ## Demonstrate a refund
+
+If a simulated refund already covers the order, chat confirms it without creating another ticket or approval. If a request already covers the remaining balance, chat reports that request instead. After a partial refund, start a new conversation to request the remaining balance. It requires a new eligibility check and supervisor decision.
 
 1. Enter `ORD1008` and check **My Orders**. Eligibility depends on delivery date, payment, prior refunds and pending reservations.
 2. Ask for a refund in Chat. An eligible request creates a ticket and a pending review. The graph pauses at its saved interrupt. An escalation by itself does not create a refund approval.

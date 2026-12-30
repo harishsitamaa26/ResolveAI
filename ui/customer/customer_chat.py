@@ -1,4 +1,5 @@
 """Persistent, customer-scoped conversation."""
+import re
 import uuid
 from pathlib import Path
 
@@ -9,6 +10,22 @@ from memory.thread_lock import ConversationBusy
 from ui.shared import session_state
 from ui.shared.components import bubble
 
+
+def _open_guest_order(portal, order, messages, summary):
+    try:
+        token = portal.switch_guest_to_order(order)
+    except ValueError:
+        st.error("We couldn’t find that order. Check the number and try again.")
+        return
+    # Only continue the current request that paused for an order number.
+    st.session_state.clear()
+    st.session_state.portal_token = token
+    if (summary and summary["case_status"] == "awaiting_customer"
+            and summary["complaint_type"] == "refund_request"):
+        complaint = next((m["content"] for m in reversed(messages) if m["role"] == "customer"), None)
+        if complaint:
+            st.session_state.refund_handoff = (order, complaint, uuid.uuid4().hex)
+    st.rerun()
 
 
 def _invoke(portal, session, complaint, turn_id):
@@ -79,6 +96,14 @@ def render(portal):
     st.html(Path(__file__).with_name("chat.css"))
     identity = portal.identity()
     session = st.session_state.get("resolveai_conversation")
+    handoff = st.session_state.get("refund_handoff")
+    if handoff and identity.order_id == handoff[0] and not session:
+        session = portal.new()
+        st.session_state.resolveai_conversation = session
+        st.session_state.focus_thread = True
+        _, complaint, turn_id = st.session_state.pop("refund_handoff")
+        _invoke(portal, session, complaint, turn_id)
+        return
     summary = portal.status(session) if session else None
     pending = st.session_state.get("pending_by_session", {}).get(session)
     locked = bool(summary and (summary["incomplete_workflow"] or summary["approval_status"] == "pending"))
@@ -93,8 +118,9 @@ def render(portal):
         bubble("greeting", "Hello! Welcome to customer support. How can I assist you today?")
         state = summary["case_status"] if summary else None
         if state == "awaiting_approval":
+            ticket = f"Ticket {summary['ticket_ids'][0]}. " if summary["ticket_ids"] else ""
             messages.append({"role": "assistant", "content":
-                             f"Your refund request for {identity.order_id} is pending supervisor review. "
+                             f"{ticket}Your refund request for {identity.order_id} is pending supervisor review. "
                              "You can check its progress in My Orders."})
         status = {"awaiting_approval": "Under review", "escalated": "With support",
                   "resolved": "Resolved"}.get(state)
@@ -108,6 +134,9 @@ def render(portal):
         prompt = st.chat_input("Ask a support question…" if identity.guest else "Type your message...", key=input_key, disabled=locked or bool(pending),
                                max_chars=4000)
         if prompt and prompt.strip() and not locked and not pending:
+            if identity.guest and re.fullmatch(r"ORD[0-9]+", prompt.strip(), re.I):
+                _open_guest_order(portal, prompt.strip().upper(), messages, summary)
+                return
             if not session:
                 session = portal.new()
                 st.session_state.focus_thread = True

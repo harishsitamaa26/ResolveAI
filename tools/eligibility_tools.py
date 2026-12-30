@@ -11,6 +11,17 @@ def _policy():
     return json.loads((Path(__file__).resolve().parents[1] / "data/company_policies.json").read_text(encoding="utf-8"))
 
 
+def _no_refundable_balance(order_id, *, completed):
+    reason = (f"Order {order_id} has already been fully refunded in this simulation."
+              if completed else
+              f"An existing refund request covers the remaining balance for order {order_id}.")
+    return result("check_refund_eligibility", {
+        "eligible": False, "eligible_amount_cents": 0, "requires_human_review": False,
+        "refund_state": "fully_refunded" if completed else "already_requested",
+        "reason": reason + " No new ticket is needed.",
+    })
+
+
 def build_eligibility_tools(context):
     @guarded("check_refund_eligibility")
     def refund(order_id: str):
@@ -18,6 +29,8 @@ def build_eligibility_tools(context):
         order = get_customer_order(context.customer_id, order_id, context.database_path)
         if order is None:
             return failure("check_refund_eligibility", "NOT_FOUND_OR_ACCESS_DENIED", "Order was not found for the current customer.")
+        if order["payment_status"] == "refunded":
+            return _no_refundable_balance(order_id, completed=True)
         policy = _policy()["refund_eligibility"]
         common = {"eligible_amount_cents": 0, "requires_human_review": True}
         if order["payment_status"] not in {"paid", "partially_refunded"}:
@@ -32,6 +45,9 @@ def build_eligibility_tools(context):
             return result("check_refund_eligibility", {**common, "eligible": False, "reason": "Delivery date cannot be verified."}, requires_human_review=True)
         eligible = 0 <= age <= int(policy["window_days_from_delivery"])
         balance = get_refundable_balance(context.customer_id, order_id, context.database_path)
+        if balance and balance["eligible_amount_cents"] == 0 and balance["order_amount_cents"] > 0:
+            return _no_refundable_balance(
+                order_id, completed=balance["simulated_amount_cents"] >= balance["order_amount_cents"])
         eligible_amount = min(int(order["amount_cents"]), balance["eligible_amount_cents"]) if eligible and balance else 0
         eligible = eligible and eligible_amount > 0
         return result("check_refund_eligibility", {"eligible": eligible, "reason": "Within configured delivery window." if eligible else "Outside policy window or no refundable balance remains.", "eligible_amount_cents": eligible_amount, "currency": order["currency"], "refunded_amount_cents": balance["refunded_amount_cents"] if balance else 0, "requires_human_review": True}, requires_human_review=True)

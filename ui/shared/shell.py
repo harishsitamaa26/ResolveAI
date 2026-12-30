@@ -50,7 +50,7 @@ def _workspace(role, title, render):
             st.button("End session", key="logout", width="stretch",
                       on_click=_end_session, args=(app.authorization, token))
         if identity.guest:
-            st.caption("For help with an order or ticket, start a separate order session.")
+            st.caption("For order help, send your order number by itself in chat to open a separate order session.")
             st.button("Enter order number", on_click=_end_session, args=(app.authorization, token))
     portal = Portal(app, token)
     session_state.show_notice()

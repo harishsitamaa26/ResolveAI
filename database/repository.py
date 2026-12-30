@@ -183,12 +183,19 @@ def get_refundable_balance(customer_id: str, order_id: str, database_path=None) 
     """Return verified order balance after simulated refunds and active reservations."""
     db = connect(database_path)
     try:
+        # Read reservations and executions from the same snapshot during approval.
+        db.execute("BEGIN")
         order = db.execute("SELECT order_id, customer_id, amount_cents, currency FROM orders WHERE customer_id = ? AND order_id = ?", (_required(customer_id, "customer_id"), _required(order_id, "order_id"))).fetchone()
         if order is None:
             return None
-        refunded = db.execute("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE order_id = ? AND refund_status IN ('requested', 'simulated')", (order_id,)).fetchone()[0]
+        refunded, simulated = db.execute("""
+            SELECT COALESCE(SUM(amount_cents), 0),
+                   COALESCE(SUM(CASE WHEN refund_status='simulated' THEN amount_cents END), 0)
+            FROM refunds WHERE order_id = ? AND refund_status IN ('requested', 'simulated')
+        """, (order_id,)).fetchone()
         reserved = db.execute("SELECT COALESCE(SUM(requested_amount_cents), 0) FROM refund_approvals WHERE order_id = ? AND approval_status IN ('pending', 'approved') AND execution_status != 'simulated'", (order_id,)).fetchone()[0]
         return {"order_id": order_id, "order_amount_cents": int(order["amount_cents"]),
+                "simulated_amount_cents": int(simulated),
                 "refunded_amount_cents": int(refunded), "reserved_amount_cents": int(reserved),
                 "eligible_amount_cents": max(0, int(order["amount_cents"]) - int(refunded) - int(reserved)),
                 "currency": order["currency"]}

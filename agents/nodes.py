@@ -79,6 +79,17 @@ def _mandatory_escalation(text):
     return any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in MANDATORY_ESCALATION_PATTERNS)
 
 
+def _explicit_refund_request(text):
+    """Only continue a request for action, never a policy or status lookup."""
+    if re.search(r"\b(?:policy|status|track|cancel|not|never|don['’]t|already|how (?:do|can|to))\b", text, re.I):
+        return False
+    return bool(re.search(
+        r"\b(?:request|initiate|process|issue|want|need|would like|like to get|can I get|get me|give me)"
+        r"\s+(?:me\s+)?(?:(?:a|my|the)\s+)?(?:(?:full|partial)\s+)?refund\b"
+        r"|\b(?:please|can you|could you) refund\b|^refund (?:me|my|this|order|ORD\d+)\b",
+        text, re.I))
+
+
 def _deadline(state):
     raw = state.get("workflow_deadline_at")
     if not raw:
@@ -103,7 +114,8 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
     scope = ""
     if context.guest:
         scope = (" Guest access. Answer general questions using public policy only. "
-                 "For private requests direct the user to Enter order number. Never request personal details. "
+                 "For order-specific requests ask the user to send the fictional order number by itself "
+                 "to open a separate order chat, or choose Enter order number. Never request personal details. "
                  "Policy categories include refund, cancellation, delivery_delay, lost_shipment and replacement.")
     elif context.order_id:
         scope = f" The only authorized order is {context.order_id}. Use it when no order is specified."
@@ -186,6 +198,12 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
 
     def triage(state):
         complaint = state["complaint"]
+        if context.guest and _explicit_refund_request(complaint):
+            return {"complaint_type": "refund_request", "case_status": "awaiting_customer",
+                    "missing_information": ["order_id"],
+                    "final_response": "Please send your order number by itself so I can check refund eligibility "
+                                      "and submit eligible requests for supervisor review.",
+                    "events": [_event("triage", complaint_type="refund_request", missing_information=["order_id"])]}
         # The customer portal's status shortcut is an unambiguous read.
         # Keep it on the normal authorized tool path without model classification.
         if (context.order_id and not context.guest and "get_support_ticket" in tool_map
@@ -293,6 +311,10 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
             # Prevent a sentiment-only or unsupported model label from being treated as fraud.
             complaint_type = "unknown"
         must_escalate = evidence
+        if (context.order_id and not must_escalate and not tickets
+                and "check_refund_eligibility" in tool_map and _explicit_refund_request(complaint)):
+            complaint_type = "refund_request"
+            missing = []
         reason = "Sensitive or fraud-related complaint requires human review." if must_escalate else None
         return {**model_state, "complaint_type": complaint_type, "sentiment": classification.sentiment,
                 "urgency": classification.urgency, "order_id": order_id,
@@ -310,7 +332,15 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
                     "events": [_event("assistant", outcome="step_limit")]}
         messages = [SystemMessage(content=SUPPORT_SYSTEM_PROMPT + scope), *_bounded_messages(state.get("messages", []), config.max_conversation_messages)]
         try:
-            if state.get("complaint_type") == "ticket_status":
+            if (context.order_id and state.get("complaint_type") == "refund_request"
+                    and not state.get("last_tool_results") and "check_refund_eligibility" in tool_map
+                    and _explicit_refund_request(state["complaint"])):
+                model_state = {}
+                response = AIMessage(content="", tool_calls=[{
+                    "name": "check_refund_eligibility", "args": {"order_id": context.order_id},
+                    "id": uuid.uuid4().hex,
+                }])
+            elif state.get("complaint_type") == "ticket_status":
                 model_state = {}
                 ticket = _ticket_refs(state["complaint"])[0]
                 results = state.get("last_tool_results", [])
@@ -453,10 +483,19 @@ def make_nodes(context: ToolContext, llm_service, config, approved_tools=None):
         start = state.get("observed_tool_result_count", 0)
         results = all_results[start:]
         ticket_id = state.get("ticket_id")
+        # A verified duplicate is a status answer. Leave other review and error paths intact.
+        resolution = {}
         for item in results:
-            if item.get("success") and isinstance(item.get("data"), dict) and item["data"].get("ticket_id"):
-                ticket_id = item["data"]["ticket_id"]
-        return {"ticket_id": ticket_id, "last_tool_results": results,
+            data = item.get("data")
+            if not item.get("success") or not isinstance(data, dict):
+                continue
+            if data.get("ticket_id"):
+                ticket_id = data["ticket_id"]
+            if (item.get("tool_name") == "check_refund_eligibility"
+                    and data.get("refund_state") in {"fully_refunded", "already_requested"}
+                    and state.get("case_status") == "in_progress" and not state.get("requires_human_review")):
+                resolution = {"case_status": "resolved", "proposed_resolution": data["reason"]}
+        return {**resolution, "ticket_id": ticket_id, "last_tool_results": results,
                 "observed_tool_result_count": len(all_results),
                 "events": [_event("observe_results", outcome="reviewed", result_count=len(results))]}
 
